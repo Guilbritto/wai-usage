@@ -1,0 +1,10 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+jobs:
+  release:
+    permissions:
+      contents: write
+    # ponytail: pinned to a wai commit until extension-release.yml reaches wai's main; then use @main.
+    uses: Guilbritto/wai/.github/workflows/extension-release.yml@cbd8a36b894d5c110f811ccdd31e4d67b64cfd1a

@@ -2,14 +2,21 @@
 
 Shows your Claude plan's usage in wai's bottom bar: the session and week percentages (`16% · 59%`), amber at 80% and red at 100%. Hover the item for a card with every window the account reports (session, week, per-model weeks), each with a progress bar and its reset time. Click the item to refresh; otherwise it updates every 5 minutes, and soon after a window resets.
 
-## Build and install
+## Install
+
+In wai: Extensions, **Available**, **Usage**, Install, and review the consent (`process`, `bar`, `network`). It needs wai's extension API 1.4.
+
+From source:
 
 ```sh
-cd extensions/wai-usage
 go build -o bin/wai-usage .
 ```
 
-Then in wai: Extensions, install from folder, pick this folder, and review the consent (`process`, `bar`, `network`).
+Then in wai: Extensions, install from folder, pick this folder. A git URL install does not build the program, so use the folder.
+
+## Release
+
+Set `version` in `wai-extension.toml`, commit, then `git tag v<version> && git push origin v<version>`. The workflow builds the six packages and publishes a release with `index-entry.toml`; replace the wai-usage entry in wai's `extensions/index.toml` with it.
 
 ## Your Claude login
 
