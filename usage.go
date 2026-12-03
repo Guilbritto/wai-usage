@@ -185,6 +185,38 @@ func txt(s string, muted bool) node {
 	return n
 }
 
+// bar is a window's progress bar: yellow from 80%, red at 100%.
+func bar(used float64) node {
+	n := node{"type": "progress", "value": min(max(used/100, 0), 1)}
+	switch {
+	case used >= 100:
+		n["tone"] = "danger"
+	case used >= 80:
+		n["tone"] = "warning"
+	}
+	return n
+}
+
+// panelTree is the sidebar panel: the item's card, a notice instead of a bare line when there are
+// no windows, and Refresh.
+func panelTree(it node, v view) node {
+	card, _ := it["card"].(node)
+	kids, _ := card["children"].([]node)
+	if len(v.windows) == 0 {
+		switch msg, _ := it["tooltip"].(string); {
+		case v.err == nil && v.updated.IsZero():
+			kids = []node{{"type": "spinner", "label": msg}}
+		default:
+			tone := "info"
+			if it["tone"] == "warning" {
+				tone = "warning"
+			}
+			kids = []node{{"type": "alert", "tone": tone, "text": msg}}
+		}
+	}
+	return node{"type": "column", "children": append(kids, node{"type": "button", "id": "refresh", "label": "Refresh", "icon": "refresh-cw"})}
+}
+
 func (v view) update(now time.Time, loc *time.Location, zone string) node {
 	switch {
 	case errors.Is(v.err, errNoLogin):
@@ -213,7 +245,7 @@ func (v view) update(now time.Time, loc *time.Location, zone string) node {
 		peak = max(peak, w.Used)
 		card = append(card,
 			node{"type": "row", "children": []node{txt(w.Label, false), {"type": "spacer"}, txt(pct(w.Used)+" used", false)}},
-			node{"type": "progress", "value": min(max(w.Used/100, 0), 1)})
+			bar(w.Used))
 		if !w.Resets.IsZero() {
 			card = append(card, txt("Resets "+stamp(w.Resets, now, loc)+suffix, true))
 		}

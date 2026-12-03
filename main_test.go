@@ -439,3 +439,88 @@ func TestClaudeTokenKeychain(t *testing.T) {
 		t.Fatalf("garbage secret: %v", err)
 	}
 }
+
+func TestPanelProgressTonesAndStates(t *testing.T) {
+	now := time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC)
+	v := view{updated: now, windows: []window{{Label: labelSession, Used: 16}, {Label: "Current week (Opus)", Used: 80}, {Label: "x", Used: 100}}}
+	tree := panelTree(v.update(now, time.UTC, "UTC"), v)
+	var tones []any
+	var refresh bool
+	for _, k := range tree["children"].([]node) {
+		switch k["type"] {
+		case "progress":
+			tones = append(tones, k["tone"])
+		case "button":
+			refresh = k["id"] == "refresh"
+		}
+	}
+	if len(tones) != 3 || tones[0] != nil || tones[1] != "warning" || tones[2] != "danger" || !refresh {
+		t.Fatalf("tones %v, refresh %v", tones, refresh)
+	}
+	for _, c := range []struct {
+		v    view
+		want string
+	}{
+		{view{err: errNoLogin}, "alert"},
+		{view{err: errExpired}, "alert"},
+		{view{}, "spinner"},
+		{view{updated: now}, "alert"},
+	} {
+		first := panelTree(c.v.update(now, time.UTC, ""), c.v)["children"].([]node)[0]
+		if first["type"] != c.want {
+			t.Errorf("%v: %v", c.v, first)
+		}
+	}
+	if w := panelTree(view{err: errExpired}.update(now, time.UTC, ""), view{err: errExpired})["children"].([]node)[0]; w["tone"] != "warning" {
+		t.Errorf("expired is a warning: %v", w)
+	}
+}
+
+func TestPanelRendersAndRefreshes(t *testing.T) {
+	captureLog(t)
+	var n atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		io.WriteString(w, okBody)
+	}))
+	defer ts.Close()
+	s := start(t, ts.URL+usagePath, fakeToken, ts.Client())
+	s.init(t)
+	var panels int
+	for panels < 2 { // loading, then the first result
+		m := s.out.next(t)
+		if m["method"] == "panel/render" {
+			if m["params"].(node)["panel"] != "usage" {
+				t.Fatalf("panel: %v", m)
+			}
+			panels++
+		}
+	}
+	s.send(`{"jsonrpc":"2.0","id":5,"method":"panel/action","params":{"panel":"usage","action_id":"refresh","values":{}}}`)
+	for m := s.out.next(t); m["method"] != "panel/render" || n.Load() < 2; m = s.out.next(t) {
+	}
+	s.stop(t)
+}
+
+// TestDumpTree writes the panel's tree to $WAI_DUMP_DIR for a screenshot (skipped without it).
+func TestDumpTree(t *testing.T) {
+	out := os.Getenv("WAI_DUMP_DIR")
+	if out == "" {
+		t.Skip("WAI_DUMP_DIR is not set")
+	}
+	now := time.Date(2026, 12, 3, 14, 2, 0, 0, time.Local)
+	reset := time.Date(2026, 12, 8, 9, 0, 0, 0, time.Local)
+	v := view{updated: now, windows: []window{
+		{Label: labelSession, Used: 16, Resets: now.Add(time.Hour)},
+		{Label: labelWeek, Used: 59, Resets: reset},
+		{Label: "Current week (Opus)", Used: 86, Resets: reset},
+		{Label: "Current week (Sonnet)", Used: 100, Resets: reset}}}
+	v2 := v
+	v2.failed, v2.err = now.Add(5*time.Minute), errors.New("Claude is rate limiting")
+	for name, vv := range map[string]view{"usage-ok.json": v, "usage-err.json": v2, "usage-expired.json": {err: errExpired}} {
+		b, _ := json.Marshal(panelTree(vv.update(now, time.Local, "BRT"), vv))
+		if err := os.WriteFile(filepath.Join(out, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

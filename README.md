@@ -1,10 +1,10 @@
 # wai-usage
 
-Shows your Claude plan's usage in wai's bottom bar: the session and week percentages (`16% · 59%`), amber at 80% and red at 100%. Hover the item for a card with every window the account reports (session, week, per-model weeks), each with a progress bar and its reset time. Click the item to refresh; otherwise it updates every 5 minutes, and soon after a window resets.
+Shows your Claude plan's usage in wai's bottom bar: the session and week percentages (`16% · 59%`), amber at 80% and red at 100%. Hover the item for a card with every window the account reports (session, week, per-model weeks), each with a progress bar and its reset time. Each bar turns yellow from 80% and red at 100%. The same card is a **Usage** panel in the sidebar (More menu), with a **Refresh** button. Click the item to refresh; otherwise it updates every 5 minutes, and soon after a window resets.
 
 ## Install
 
-In wai: Extensions, **Available**, **Usage**, Install, and review the consent (`process`, `bar`, `network`). It needs wai's extension API 1.4.
+In wai: Extensions, **Available**, **Usage**, Install, and review the consent (`process`, `bar`, `panels`, `network`). It needs wai's extension API 1.18.
 
 From source:
 
