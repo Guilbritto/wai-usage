@@ -1,6 +1,6 @@
 id = "wai-usage"
 name = "Usage"
-version = "0.1.0"
+version = "0.2.0"
 description = "Your Claude plan's usage limits in the bottom bar"
 api = "1.18"
 permissions = ["process", "bar", "panels", "network"]
