@@ -197,26 +197,6 @@ func bar(used float64) node {
 	return n
 }
 
-// panelTree is the sidebar panel: the item's card, a notice instead of a bare line when there are
-// no windows, and Refresh.
-func panelTree(it node, v view) node {
-	card, _ := it["card"].(node)
-	kids, _ := card["children"].([]node)
-	if len(v.windows) == 0 {
-		switch msg, _ := it["tooltip"].(string); {
-		case v.err == nil && v.updated.IsZero():
-			kids = []node{{"type": "spinner", "label": msg}}
-		default:
-			tone := "info"
-			if it["tone"] == "warning" {
-				tone = "warning"
-			}
-			kids = []node{{"type": "alert", "tone": tone, "text": msg}}
-		}
-	}
-	return node{"type": "column", "children": append(kids, node{"type": "button", "id": "refresh", "label": "Refresh", "icon": "refresh-cw"})}
-}
-
 func (v view) update(now time.Time, loc *time.Location, zone string) node {
 	switch {
 	case errors.Is(v.err, errNoLogin):

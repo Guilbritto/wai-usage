@@ -20,8 +20,6 @@ import (
 // while the Mac sleeps, so a fetch due meanwhile happens at most a minute after it wakes.
 const maxNap = time.Minute
 
-const panelID = "usage"
-
 type message struct {
 	ID     json.RawMessage `json:"id,omitempty"`
 	Method string          `json:"method,omitempty"`
@@ -64,10 +62,8 @@ func (s *server) write(v any) {
 func (s *server) publish() {
 	s.mu.Lock()
 	params := s.v.update(time.Now().Round(0), s.loc, s.zone)
-	tree := panelTree(params, s.v)
 	s.mu.Unlock()
 	s.write(node{"jsonrpc": "2.0", "method": "item/update", "params": params})
-	s.write(node{"jsonrpc": "2.0", "method": "panel/render", "params": node{"panel": panelID, "tree": tree}})
 }
 
 // fetch runs one round, with the busy slot already taken.
@@ -144,7 +140,7 @@ func (s *server) handle(m message) {
 			defer s.scheduler.Done()
 			s.schedule()
 		}()
-	case "item/action", "panel/action":
+	case "item/action":
 		s.write(node{"jsonrpc": "2.0", "id": m.ID, "result": nil})
 		s.mu.Lock()
 		if !s.busy {
