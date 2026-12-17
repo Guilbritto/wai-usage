@@ -1,6 +1,6 @@
 id = "wai-usage"
 name = "Usage"
-version = "0.3.0"
+version = "0.3.1"
 description = "Your Claude plan's usage limits in the bottom bar"
 api = "1.24"
 icon = "icon.png"
