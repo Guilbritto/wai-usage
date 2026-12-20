@@ -118,7 +118,7 @@ func TestOddNumbers(t *testing.T) {
 		t.Error("resets should be zero")
 	}
 	n := view{windows: ws, updated: now}.update(now, loc, zone)
-	if n["text"] != "104% · -3%" || n["tone"] != "danger" {
+	if n["text"] != "Claude 104% · -3%" || n["tone"] != "danger" {
 		t.Errorf("text %q tone %q", n["text"], n["tone"])
 	}
 	for _, c := range children(t, n) {
@@ -133,12 +133,12 @@ func TestItemText(t *testing.T) {
 	w := window{"Current week (all models)", 59, at(23, 0)}
 	o := window{"Current week (Opus)", 0, time.Time{}}
 	n := view{windows: []window{s, w, o}, updated: now}.update(now, loc, zone)
-	if n["item"] != "usage" || n["text"] != "16% · 59%" || n["icon"] != "gauge" || n["tone"] != "neutral" ||
-		n["tooltip"] != "Session 16% · Week 59% · resets 00:20" {
+	if n["item"] != "usage" || n["text"] != "Claude 16% · 59%" || n["icon"] != "gauge" || n["tone"] != "neutral" ||
+		n["tooltip"] != "Claude · Session 16% · Week 59% · resets 00:20" {
 		t.Errorf("got %v", n)
 	}
 	n = view{windows: []window{w}, updated: now}.update(now, loc, zone)
-	if n["text"] != "59%" || n["tooltip"] != "Week 59%" {
+	if n["text"] != "Claude 59%" || n["tooltip"] != "Claude · Week 59%" {
 		t.Errorf("got %v", n)
 	}
 	o.Used = 85
@@ -156,6 +156,7 @@ func TestCard(t *testing.T) {
 	w := window{"Current week (all models)", 59, tomorrow(23)}
 	n := view{windows: []window{s, w}, updated: now}.update(now, loc, zone)
 	want := []node{
+		{"type": "text", "text": "Claude", "style": "heading"},
 		{"type": "row", "children": []node{txt("Current session", false), {"type": "spacer"}, txt("16% used", false)}},
 		{"type": "progress", "value": 0.16},
 		txt("Resets 18:20 (America/Sao_Paulo)", true),
@@ -168,10 +169,10 @@ func TestCard(t *testing.T) {
 		t.Errorf("got  %v\nwant %v", got, want)
 	}
 	got := children(t, view{windows: []window{s}, updated: now}.update(now, loc, ""))
-	if got[2]["text"] != "Resets 18:20" {
-		t.Errorf("got %v", got[2])
+	if got[3]["text"] != "Resets 18:20" {
+		t.Errorf("got %v", got[3])
 	}
-	if n["tooltip"] != "Session 16% · Week 59% · resets 18:20" {
+	if n["tooltip"] != "Claude · Session 16% · Week 59% · resets 18:20" {
 		t.Errorf("tooltip %v", n["tooltip"])
 	}
 }
@@ -179,8 +180,8 @@ func TestCard(t *testing.T) {
 func TestCardClampsProgress(t *testing.T) {
 	n := view{windows: []window{{"Current session", 104, time.Time{}}, {"Current week (all models)", -3, time.Time{}}}, updated: now}.update(now, loc, zone)
 	c := children(t, n)
-	if c[1]["value"] != 1.0 || c[3]["value"] != 0.0 {
-		t.Errorf("got %v %v", c[1], c[3])
+	if c[2]["value"] != 1.0 || c[4]["value"] != 0.0 {
+		t.Errorf("got %v %v", c[2], c[4])
 	}
 }
 
@@ -195,7 +196,7 @@ func TestStates(t *testing.T) {
 		{"loading", view{}, "Usage …", "neutral", "Loading usage…"},
 		{"nologin", view{err: errNoLogin, windows: old}, "Usage", "neutral", "Sign in to Claude Code to see your usage."},
 		{"expired", view{err: errExpired, windows: old}, "Usage", "warning", "Your Claude login expired. Use Claude Code once to refresh it."},
-		{"stale", view{windows: old, updated: now, err: errors.New("timeout"), failed: at(14, 10)}, "40%", "neutral", "Couldn't update at 14:10: timeout"},
+		{"stale", view{windows: old, updated: now, err: errors.New("timeout"), failed: at(14, 10)}, "Claude 40%", "neutral", "Couldn't update at 14:10: timeout"},
 		{"empty failure", view{err: errors.New("timeout\nsecond line")}, "Usage", "warning", "Couldn't load usage: timeout"},
 		{"unreadable", view{err: errUnreadable, windows: old}, "Usage ?", "neutral", "Unexpected response from Claude; the extension may need an update."},
 	}

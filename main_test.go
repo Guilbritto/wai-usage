@@ -151,7 +151,7 @@ func TestInitializeThenUpdate(t *testing.T) {
 		t.Fatalf("loading state first, got %v", loading["text"])
 	}
 	u := s.out.nextUpdate(t)
-	if u["item"] != "usage" || u["text"] != "16% · 59%" {
+	if u["item"] != "usage" || u["text"] != "Claude 16% · 59%" {
 		t.Fatalf("update = %v", u)
 	}
 	s.stop(t)

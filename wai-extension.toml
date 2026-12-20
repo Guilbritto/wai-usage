@@ -1,10 +1,10 @@
 id = "wai-usage"
 name = "Usage"
-version = "0.3.1"
-description = "Your Claude plan's usage limits in the bottom bar"
+version = "0.4.0"
+description = "Your Claude and Gemini usage limits in the bottom bar"
 api = "1.24"
 icon = "icon.png"
-permissions = ["process", "bar", "network"]
+permissions = ["process", "bar", "network", "sessions:read"]
 
 [process]
 command = "bin/wai-usage"

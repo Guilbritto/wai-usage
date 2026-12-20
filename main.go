@@ -1,5 +1,5 @@
 // wai-usage: a wai extension (line-delimited JSON-RPC 2.0 on stdio) with one bottom-bar item that
-// shows the Claude plan's usage windows. It reads Claude Code's login and never changes it.
+// shows the active AI plan's usage windows (Claude Code or Gemini / Antigravity).
 package main
 
 import (
@@ -23,6 +23,7 @@ const maxNap = time.Minute
 type message struct {
 	ID     json.RawMessage `json:"id,omitempty"`
 	Method string          `json:"method,omitempty"`
+	Params json.RawMessage `json:"params,omitempty"`
 }
 
 type server struct {
@@ -32,24 +33,30 @@ type server struct {
 	url    string
 	client *http.Client
 	token  tokenSource
+	agy    agyRunner
 	loc    *time.Location
 	zone   string
 
 	ctx       context.Context
 	stop      context.CancelFunc
-	click     chan struct{} // a click got the fetch slot (busy is set)
+	wake      chan struct{} // wakes scheduler on click or active-provider change
 	scheduler sync.WaitGroup
 
-	mu    sync.Mutex // guards the rest
-	v     view
-	retry time.Duration // the last 429's Retry-After, 0 if the last attempt was not a 429
-	busy  bool          // a fetch is running or about to
+	mu      sync.Mutex // guards the rest
+	active  provider
+	views   map[provider]view
+	retries map[provider]time.Duration
+	busy    bool // a fetch is running or about to
 }
 
 func newServer(out io.Writer, url string, c *http.Client, tok tokenSource) *server {
 	ctx, stop := context.WithCancel(context.Background())
-	return &server{out: out, url: url, client: c, token: tok, loc: time.Local, zone: zoneName(),
-		ctx: ctx, stop: stop, click: make(chan struct{}, 1)}
+	return &server{
+		out: out, url: url, client: c, token: tok, loc: time.Local, zone: zoneName(),
+		ctx: ctx, stop: stop, wake: make(chan struct{}, 1),
+		views:   make(map[provider]view),
+		retries: make(map[provider]time.Duration),
+	}
 }
 
 func (s *server) write(v any) {
@@ -59,39 +66,144 @@ func (s *server) write(v any) {
 	fmt.Fprintf(s.out, "%s\n", b)
 }
 
+func (s *server) signal() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *server) activeViewLocked() view {
+	p := s.active
+	if p == "" {
+		return view{}
+	}
+	v := s.views[p]
+	v.provider = p
+	return v
+}
+
 func (s *server) publish() {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	s.mu.Lock()
-	params := s.v.update(time.Now().Round(0), s.loc, s.zone)
+	params := s.activeViewLocked().update(time.Now().Round(0), s.loc, s.zone)
 	s.mu.Unlock()
-	s.write(node{"jsonrpc": "2.0", "method": "item/update", "params": params})
+	b, _ := json.Marshal(node{"jsonrpc": "2.0", "method": "item/update", "params": params})
+	fmt.Fprintf(s.out, "%s\n", b)
+}
+
+func (s *server) fetchProvider(p provider) ([]window, error) {
+	switch p {
+	case providerGemini:
+		return fetchGemini(s.ctx, s.agy)
+	default:
+		tok, err := s.token(s.ctx)
+		if err != nil {
+			return nil, err
+		}
+		return fetch(s.ctx, s.client, s.url, tok)
+	}
+}
+
+func (s *server) recordLocked(p provider, ws []window, err error, now time.Time) {
+	s.retries[p] = 0
+	if err == nil {
+		s.views[p] = view{provider: p, windows: ws, updated: now}
+		return
+	}
+	v := s.views[p]
+	v.provider = p
+	v.failed, v.err = now, err
+	s.views[p] = v
+	var rl rateLimited
+	if errors.As(err, &rl) {
+		s.retries[p] = rl.retry
+	}
 }
 
 // fetch runs one round, with the busy slot already taken.
 func (s *server) fetch() {
-	tok, err := s.token(s.ctx)
-	var ws []window
-	if err == nil {
-		ws, err = fetch(s.ctx, s.client, s.url, tok)
+	s.mu.Lock()
+	target := s.active
+	s.mu.Unlock()
+
+	if target == "" {
+		// Startup before any event/session_focused: probe Claude first, then fall back to Gemini
+		// if Claude has no login or failed while Gemini is available.
+		cws, cerr := s.fetchProvider(providerClaude)
+		if s.ctx.Err() != nil {
+			return
+		}
+		now := time.Now().Round(0)
+		if cerr == nil {
+			s.mu.Lock()
+			s.recordLocked(providerClaude, cws, nil, now)
+			if s.active == "" {
+				s.active = providerClaude
+			}
+			s.busy = false
+			s.mu.Unlock()
+			s.publish()
+			return
+		}
+		s.mu.Lock()
+		focusedClaude := s.active == providerClaude
+		if focusedClaude {
+			s.recordLocked(providerClaude, nil, cerr, now)
+			s.busy = false
+		}
+		s.mu.Unlock()
+		if focusedClaude {
+			log.Printf("wai-usage: claude fetch failed: %v", cerr)
+			s.publish()
+			return
+		}
+		gws, gerr := s.fetchProvider(providerGemini)
+		if s.ctx.Err() != nil {
+			return
+		}
+		now = time.Now().Round(0)
+		s.mu.Lock()
+		if gerr == nil {
+			s.recordLocked(providerGemini, gws, nil, now)
+			if s.active == "" {
+				s.active = providerGemini
+			}
+		} else {
+			// Neither worked: keep Claude's error unless Claude had no login and Gemini had a concrete error.
+			if errors.Is(cerr, errNoLogin) && !errors.Is(gerr, errNoAgy) {
+				s.recordLocked(providerGemini, nil, gerr, now)
+				if s.active == "" {
+					s.active = providerGemini
+				}
+			} else {
+				s.recordLocked(providerClaude, nil, cerr, now)
+				if s.active == "" {
+					s.active = providerClaude
+				}
+			}
+		}
+		s.busy = false
+		s.mu.Unlock()
+		if gerr != nil {
+			log.Printf("wai-usage: fetch failed: claude: %v; gemini: %v", cerr, gerr)
+		}
+		s.publish()
+		return
 	}
+
+	ws, err := s.fetchProvider(target)
 	if s.ctx.Err() != nil {
 		return
 	}
 	now := time.Now().Round(0)
 	s.mu.Lock()
-	s.retry = 0
-	if err == nil {
-		s.v = view{windows: ws, updated: now}
-	} else {
-		s.v.failed, s.v.err = now, err
-		var rl rateLimited
-		if errors.As(err, &rl) {
-			s.retry = rl.retry
-		}
-	}
+	s.recordLocked(target, ws, err, now)
 	s.busy = false
 	s.mu.Unlock()
 	if err != nil {
-		log.Printf("wai-usage: fetch failed: %v", err) // built by fetch and claudeToken: no token, no body
+		log.Printf("wai-usage: %s fetch failed: %v", target, err) // built by fetch/token/gemini: no token, no body
 	}
 	s.publish()
 }
@@ -103,7 +215,13 @@ func (s *server) schedule() {
 		s.mu.Lock()
 		wait := time.Duration(0)
 		if !s.busy {
-			due := next(s.v, s.retry, time.Now())
+			p := s.active
+			var v view
+			var retry time.Duration
+			if p != "" {
+				v, retry = s.views[p], s.retries[p]
+			}
+			due := next(v, retry, time.Now())
 			if wait = due.Sub(time.Now().Round(0)); wait <= 0 {
 				s.busy = true
 			}
@@ -111,8 +229,8 @@ func (s *server) schedule() {
 		fetchNow := s.busy
 		s.mu.Unlock()
 		if fetchNow {
-			select { // a click that took the slot before this round is served by it
-			case <-s.click:
+			select { // a wakeup that took the slot before this round is served by it
+			case <-s.wake:
 			default:
 			}
 			s.fetch()
@@ -120,13 +238,23 @@ func (s *server) schedule() {
 		}
 		timer := time.NewTimer(min(wait, maxNap))
 		select {
-		case <-s.click:
+		case <-s.wake:
 			timer.Stop()
-			s.fetch()
 		case <-timer.C:
 		case <-s.ctx.Done():
 			timer.Stop()
 		}
+	}
+}
+
+func providerForAgent(agent string) provider {
+	switch agent {
+	case "claude":
+		return providerClaude
+	case "antigravity":
+		return providerGemini
+	default:
+		return ""
 	}
 }
 
@@ -145,9 +273,30 @@ func (s *server) handle(m message) {
 		s.mu.Lock()
 		if !s.busy {
 			s.busy = true
-			s.click <- struct{}{} // under mu, so the scheduler never sees busy without the token
+			s.signal()
 		}
 		s.mu.Unlock()
+	case "event/session_focused":
+		var p struct {
+			Agent *string `json:"agent"`
+		}
+		if json.Unmarshal(m.Params, &p) != nil || p.Agent == nil {
+			return
+		}
+		nextProv := providerForAgent(*p.Agent)
+		if nextProv == "" {
+			return
+		}
+		s.mu.Lock()
+		changed := s.active != nextProv
+		if changed {
+			s.active = nextProv
+			s.signal()
+		}
+		s.mu.Unlock()
+		if changed {
+			s.publish()
+		}
 	default:
 		if m.ID != nil {
 			s.write(node{"jsonrpc": "2.0", "id": m.ID, "error": node{"code": -32601, "message": "Method not found"}})
@@ -175,5 +324,7 @@ func serve(s *server, in io.Reader) {
 func main() {
 	log.SetFlags(0)
 	c := &http.Client{Timeout: 15 * time.Second}
-	serve(newServer(os.Stdout, "https://api.anthropic.com"+usagePath, c, claudeToken), os.Stdin)
+	s := newServer(os.Stdout, "https://api.anthropic.com"+usagePath, c, claudeToken)
+	s.agy = runAgyUsage
+	serve(s, os.Stdin)
 }

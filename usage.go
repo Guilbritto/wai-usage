@@ -33,11 +33,33 @@ const (
 )
 
 // view is what the item shows: the last good windows, when they were fetched, and the last fetch's error (nil if it worked).
+type provider string
+
+const (
+	providerClaude provider = "claude"
+	providerGemini provider = "antigravity"
+)
+
+func (p provider) pillName() string {
+	if p == providerGemini {
+		return "Gemini"
+	}
+	return "Claude"
+}
+
+func (p provider) title() string {
+	if p == providerGemini {
+		return "Gemini (Antigravity)"
+	}
+	return "Claude"
+}
+
 type view struct {
-	windows []window
-	updated time.Time
-	failed  time.Time // when err happened
-	err     error
+	provider provider
+	windows  []window
+	updated  time.Time
+	failed   time.Time // when err happened
+	err      error
 }
 
 type rawWindow struct {
@@ -198,12 +220,23 @@ func bar(used float64) node {
 }
 
 func (v view) update(now time.Time, loc *time.Location, zone string) node {
+	p := v.provider
+	if p == "" {
+		p = providerClaude
+	}
 	switch {
 	case errors.Is(v.err, errNoLogin):
 		return state("Usage", "neutral", "Sign in to Claude Code to see your usage.")
 	case errors.Is(v.err, errExpired):
 		return state("Usage", "warning", "Your Claude login expired. Use Claude Code once to refresh it.")
+	case errors.Is(v.err, errNoAgy):
+		return state("Usage", "neutral", "Install Antigravity CLI (agy) to see your usage.")
+	case errors.Is(v.err, errNoGeminiLogin):
+		return state("Usage", "neutral", "Sign in to Antigravity (agy login) to see your usage.")
 	case errors.Is(v.err, errUnreadable):
+		if p == providerGemini {
+			return state("Usage ?", "neutral", "Unexpected response from Antigravity; the extension may need an update.")
+		}
 		return state("Usage ?", "neutral", "Unexpected response from Claude; the extension may need an update.")
 	case len(v.windows) == 0 && v.err != nil:
 		return state("Usage", "warning", "Couldn't load usage: "+reason(v.err))
@@ -217,7 +250,7 @@ func (v view) update(now time.Time, loc *time.Location, zone string) node {
 	if zone != "" {
 		suffix = " (" + zone + ")"
 	}
-	var card []node
+	card := []node{{"type": "text", "text": p.title(), "style": "heading"}}
 	var texts, tips []string
 	var sessionReset time.Time
 	peak := v.windows[0].Used
@@ -234,12 +267,16 @@ func (v view) update(now time.Time, loc *time.Location, zone string) node {
 			texts, tips, sessionReset = append(texts, pct(w.Used)), append(tips, "Session "+pct(w.Used)), w.Resets
 		case labelWeek:
 			texts, tips = append(texts, pct(w.Used)), append(tips, "Week "+pct(w.Used))
+		case labelGemini5h:
+			texts, tips, sessionReset = append(texts, pct(w.Used)), append(tips, "5h "+pct(w.Used)), w.Resets
+		case labelGeminiWeek:
+			texts, tips = append(texts, pct(w.Used)), append(tips, "Week "+pct(w.Used))
 		}
 	}
-	if len(texts) == 0 { // only per-model weeks
+	if len(texts) == 0 { // only per-model weeks or non-standard buckets
 		texts, tips = []string{pct(v.windows[0].Used)}, []string{v.windows[0].Label + " " + pct(v.windows[0].Used)}
 	}
-	tooltip := strings.Join(tips, " · ")
+	tooltip := p.pillName() + " · " + strings.Join(tips, " · ")
 	if !sessionReset.IsZero() {
 		tooltip += " · resets " + stamp(sessionReset, now, loc)
 	}
@@ -256,7 +293,7 @@ func (v view) update(now time.Time, loc *time.Location, zone string) node {
 	if v.err != nil {
 		card = append(card, txt(fmt.Sprintf("Couldn't update at %s: %s", stamp(v.failed, now, loc), reason(v.err)), true))
 	}
-	return item(strings.Join(texts, " · "), tone, tooltip, card...)
+	return item(p.pillName()+" "+strings.Join(texts, " · "), tone, tooltip, card...)
 }
 
 func zoneName() string {
